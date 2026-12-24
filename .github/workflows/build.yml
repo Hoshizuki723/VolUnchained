@@ -1,7 +1,16 @@
-name: Build VolUnchained APK
+name: Build & Release VolUnchained APK
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release 版本号（如 v1.0.0，留空则只编译不发 Release）"
+        required: false
+        default: "v1.0.0"
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -42,11 +51,45 @@ jobs:
       - name: Build Release APK
         if: steps.prep.outputs.ready == 'true'
         working-directory: ${{ steps.prep.outputs.workdir }}
-        run: gradle :app:assembleRelease --no-daemon
+        run: |
+          TAG_INPUT="${{ inputs.tag }}"
+          VER_NAME="${TAG_INPUT#v}"
+          if [ -n "$VER_NAME" ]; then
+            gradle :app:assembleRelease -PversionName="$VER_NAME" --no-daemon
+          else
+            gradle :app:assembleRelease --no-daemon
+          fi
 
-      - name: Upload APK
+      - name: Rename APK
+        if: steps.prep.outputs.ready == 'true'
+        run: |
+          mkdir -p dist
+          APK_SRC=$(ls ${{ steps.prep.outputs.workdir }}/app/build/outputs/apk/release/*.apk | head -n 1)
+          TAG_INPUT="${{ inputs.tag }}"
+          if [ -n "$TAG_INPUT" ]; then
+            cp "$APK_SRC" "dist/VolUnchained-${TAG_INPUT}.apk"
+          else
+            cp "$APK_SRC" "dist/VolUnchained-release.apk"
+          fi
+
+      - name: Upload APK Artifact
         if: steps.prep.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: VolUnchained-release-apk
-          path: ${{ steps.prep.outputs.workdir }}/app/build/outputs/apk/release/*.apk
+          path: dist/*.apk
+
+      - name: Publish GitHub Release
+        if: steps.prep.outputs.ready == 'true' && inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag }}"
+          APK_FILE=$(ls dist/*.apk | head -n 1)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --title "VolUnchained $TAG" \
+              --notes "修复 ColorOS 17 游戏模式下通过手势、悬浮球、Xposed Edge / ShortX 等第三方方式呼出系统原生音量条时被屏蔽或秒消失的问题。仅勾选作用域「系统界面 (com.android.systemui)」并重启系统界面即可生效，完整保留游戏助手全部功能。"
+          fi
