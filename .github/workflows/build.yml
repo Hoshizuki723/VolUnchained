@@ -1,0 +1,54 @@
+name: Build VolUnchained APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare source
+        id: prep
+        run: |
+          ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            mkdir -p build_work
+            unzip -o "$ZIP_FILE" -d build_work
+            echo "workdir=build_work" >> "$GITHUB_OUTPUT"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [ -f "build.gradle.kts" ]; then
+            echo "workdir=." >> "$GITHUB_OUTPUT"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 17
+        if: steps.prep.outputs.ready == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle 9.2.1
+        if: steps.prep.outputs.ready == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.2.1"
+
+      - name: Build Release APK
+        if: steps.prep.outputs.ready == 'true'
+        working-directory: ${{ steps.prep.outputs.workdir }}
+        run: gradle :app:assembleRelease --no-daemon
+
+      - name: Upload APK
+        if: steps.prep.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VolUnchained-release-apk
+          path: ${{ steps.prep.outputs.workdir }}/app/build/outputs/apk/release/*.apk
